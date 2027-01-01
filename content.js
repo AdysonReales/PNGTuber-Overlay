@@ -3,8 +3,8 @@
 
   const OVERLAY_ID = 'yt-pngtuber-overlay';
   const BASE_SIZE_PX = 180;
-  const MIN_SCALE = 35;
-  const MAX_SCALE = 260;
+  const MIN_SCALE = 25;
+  const MAX_SCALE = 400;
 
   const DEFAULT_SETTINGS = {
     mode: 'pngtuber',        // 'pngtuber' | 'ncs'
@@ -406,8 +406,11 @@
     const playerW = playerRect.width || currentPlayer.clientWidth || 640;
     const playerH = playerRect.height || currentPlayer.clientHeight || 360;
 
+    // Scale base size proportionally with player height so it stays huge in Theater & Fullscreen
+    const dynamicBase = Math.max(BASE_SIZE_PX, playerH * 0.30);
     const scale = clamp(Number(settings.scale) || 100, MIN_SCALE, MAX_SCALE);
-    const size = clamp(Math.round(BASE_SIZE_PX * (scale / 100)), 48, Math.max(80, Math.min(playerW, playerH) * 0.9));
+    const maxSize = Math.max(120, Math.min(playerW, playerH) * 0.98);
+    const size = clamp(Math.round(dynamicBase * (scale / 100)), 48, maxSize);
 
     overlayEl.style.width = `${size}px`;
     overlayEl.style.height = `${size}px`;
@@ -519,9 +522,12 @@
       const startSize = overlay.offsetWidth || BASE_SIZE_PX;
 
       const onMove = (moveEvt) => {
+        const playerRect = player.getBoundingClientRect();
+        const playerH = playerRect.height || player.clientHeight || 360;
+        const dynamicBase = Math.max(BASE_SIZE_PX, playerH * 0.30);
         const delta = Math.max(moveEvt.clientX - startPointerX, moveEvt.clientY - startPointerY);
         const nextSize = startSize + delta;
-        const nextScale = clamp(Math.round((nextSize / BASE_SIZE_PX) * 100), MIN_SCALE, MAX_SCALE);
+        const nextScale = clamp(Math.round((nextSize / dynamicBase) * 100), MIN_SCALE, MAX_SCALE);
         settings.scale = nextScale;
         applyOverlayStyles();
       };
