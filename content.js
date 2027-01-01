@@ -34,7 +34,9 @@
     talking: null,
     loud: null,
     idleBlink: null,
-    talkingBlink: null
+    talkingBlink: null,
+    idleAlt1: null,
+    idleAlt2: null
   };
 
   const FALLBACK_IDLE = chrome.runtime.getURL('assets/default-idle.png');
@@ -71,6 +73,12 @@
   let isBlinking = false;
   let blinkScheduleTimer = null;
   let blinkEndTimer = null;
+
+  // Idle Action / Animation state (idleAlt1 / idleAlt2)
+  let activeIdleAlt = null; // null | 'idleAlt1' | 'idleAlt2'
+  let lastIdleAltKey = null;
+  let idleAltStartTimer = null;
+  let idleAltEndTimer = null;
 
   // Drag / resize interaction state
   let isInteracting = false;
@@ -170,6 +178,9 @@
       }
       return talkSrc;
     }
+    if (activeIdleAlt && sprites[activeIdleAlt]) {
+      return sprites[activeIdleAlt];
+    }
     if (blinking && sprites.idleBlink) {
       return sprites.idleBlink;
     }
@@ -198,12 +209,79 @@
     currentState = nextState;
 
     if (prevState === 'idle' && (nextState === 'talking' || nextState === 'loud')) {
+      clearIdleAltTimers();
       triggerBounce(nextState === 'loud');
     } else if (prevState === 'talking' && nextState === 'loud') {
       triggerBounce(true);
+    } else if (nextState === 'idle') {
+      scheduleNextIdleAlt();
     }
 
     updateSpriteImage();
+  }
+
+  function clearIdleAltTimers() {
+    if (idleAltStartTimer) {
+      clearTimeout(idleAltStartTimer);
+      idleAltStartTimer = null;
+    }
+    if (idleAltEndTimer) {
+      clearTimeout(idleAltEndTimer);
+      idleAltEndTimer = null;
+    }
+    if (activeIdleAlt !== null) {
+      activeIdleAlt = null;
+      updateSpriteImage();
+    }
+  }
+
+  function getAvailableIdleAlts() {
+    const alts = [];
+    if (sprites.idleAlt1) alts.push('idleAlt1');
+    if (sprites.idleAlt2) alts.push('idleAlt2');
+    return alts;
+  }
+
+  function scheduleNextIdleAlt() {
+    clearIdleAltTimers();
+    if (!settings.visible || settings.mode !== 'pngtuber') return;
+    if (currentState !== 'idle') return;
+
+    const alts = getAvailableIdleAlts();
+    if (alts.length === 0) return;
+
+    // Wait 2.5 - 5.5 seconds of quiet idle before doing an idle action
+    const waitMs = 2500 + Math.random() * 3000;
+    idleAltStartTimer = setTimeout(() => {
+      idleAltStartTimer = null;
+      if (!settings.visible || settings.mode !== 'pngtuber' || currentState !== 'idle') return;
+
+      const currentAlts = getAvailableIdleAlts();
+      if (currentAlts.length === 0) return;
+
+      let chosen;
+      if (currentAlts.length === 1) {
+        chosen = currentAlts[0];
+      } else {
+        // Alternate or pick randomly with preference for variety
+        chosen = (Math.random() < 0.75 && lastIdleAltKey)
+          ? currentAlts.find((k) => k !== lastIdleAltKey) || currentAlts[0]
+          : currentAlts[Math.floor(Math.random() * currentAlts.length)];
+      }
+
+      lastIdleAltKey = chosen;
+      activeIdleAlt = chosen;
+      updateSpriteImage();
+
+      // Hold the idle action pose/GIF for 2.5 - 5.0 seconds, then return to normal idle
+      const durationMs = 2500 + Math.random() * 2500;
+      idleAltEndTimer = setTimeout(() => {
+        idleAltEndTimer = null;
+        activeIdleAlt = null;
+        updateSpriteImage();
+        scheduleNextIdleAlt();
+      }, durationMs);
+    }, waitMs);
   }
 
   function clearBlinkTimers() {
@@ -232,7 +310,7 @@
       if (!settings.visible || settings.mode !== 'pngtuber') return;
 
       const canBlink =
-        (currentState === 'idle' && Boolean(sprites.idleBlink)) ||
+        (currentState === 'idle' && !activeIdleAlt && Boolean(sprites.idleBlink)) ||
         (currentState === 'talking' && Boolean(sprites.talkingBlink));
 
       if (canBlink) {
@@ -598,6 +676,7 @@
     setupDragAndResize(overlayEl, resizeHandle);
     applyOverlayStyles();
     scheduleNextBlink();
+    scheduleNextIdleAlt();
 
     if (resizeObserver) {
       resizeObserver.disconnect();
@@ -1164,9 +1243,11 @@
       applyOverlayStyles();
       if (nextVisible) {
         scheduleNextBlink();
+        scheduleNextIdleAlt();
         startAnalysisLoopIfPlaying();
       } else {
         clearBlinkTimers();
+        clearIdleAltTimers();
         stopAnalysisLoop();
       }
     }
@@ -1193,6 +1274,7 @@
 
       if (!settings.visible) {
         clearBlinkTimers();
+        clearIdleAltTimers();
         stopAnalysisLoop();
         stopMicCapture();
       } else if (
@@ -1205,6 +1287,7 @@
           micError = '';
         }
         scheduleNextBlink();
+        scheduleNextIdleAlt();
         startAnalysisLoopIfPlaying();
       }
     }
@@ -1214,6 +1297,7 @@
       currentImgSrc = '';
       updateSpriteImage();
       scheduleNextBlink();
+      scheduleNextIdleAlt();
     }
   });
 

@@ -30,7 +30,9 @@
     talking: null,
     loud: null,
     idleBlink: null,
-    talkingBlink: null
+    talkingBlink: null,
+    idleAlt1: null,
+    idleAlt2: null
   };
 
   const SPRITE_SLOTS = [
@@ -67,6 +69,20 @@
       label: 'Talking Blink',
       required: false,
       desc: 'Flashes ~120ms while talking',
+      fallback: null
+    },
+    {
+      key: 'idleAlt1',
+      label: 'Idle Action 1',
+      required: false,
+      desc: 'Plays randomly while idle (not talking)',
+      fallback: null
+    },
+    {
+      key: 'idleAlt2',
+      label: 'Idle Action 2',
+      required: false,
+      desc: '2nd idle action/GIF to alternate while quiet',
       fallback: null
     }
   ];
