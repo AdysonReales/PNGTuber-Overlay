@@ -81,7 +81,13 @@
 
     <!-- NCS Sphere Style Card -->
     <section id="card-ncs" class="card hidden">
-      <h2 class="section-title">NCS Particle Sphere</h2>
+      <div class="section-header-row">
+        <h2 class="section-title">NCS Particle Sphere</h2>
+        <div class="source-pills" role="group" aria-label="NCS Audio Source">
+          <button type="button" id="btn-ncs-voice" class="pill-btn active">Voice</button>
+          <button type="button" id="btn-ncs-all" class="pill-btn">All Audio</button>
+        </div>
+      </div>
 
       <div class="control-row">
         <div class="control-label">
@@ -101,10 +107,18 @@
 
       <div class="control-row">
         <div class="control-label">
-          <span>Wave Reactivity</span>
-          <span id="val-ncs-reactivity" class="control-value">100%</span>
+          <span>Bounce Intensity</span>
+          <span id="val-ncs-bounce" class="control-value">150%</span>
         </div>
-        <input type="range" id="range-ncs-reactivity" min="30" max="200" step="5" />
+        <input type="range" id="range-ncs-bounce" min="0" max="250" step="5" />
+      </div>
+
+      <div class="control-row">
+        <div class="control-label">
+          <span>Wave Reactivity</span>
+          <span id="val-ncs-reactivity" class="control-value">130%</span>
+        </div>
+        <input type="range" id="range-ncs-reactivity" min="30" max="250" step="5" />
       </div>
 
       <div class="control-row">

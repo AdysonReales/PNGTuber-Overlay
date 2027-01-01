@@ -21,8 +21,10 @@
     y: 0.56,
     // NCS 3D Particle Sphere settings
     ncsColor: '#f2ff49',
-    ncsReactivity: 100,      // 30 - 200 (%)
-    ncsSpeed: 100            // 0 - 250 (%)
+    ncsSource: 'voice',      // 'voice' | 'all'
+    ncsBounce: 150,          // 0 - 250 (%) spring bounce intensity
+    ncsReactivity: 130,      // 30 - 250 (%) surface wave deformation
+    ncsSpeed: 100            // 0 - 250 (%) rotation speed
   };
 
   const DEFAULT_SPRITES = {
@@ -82,6 +84,8 @@
   let ncsSmoothBass = 0;
   let ncsSmoothMid = 0;
   let ncsSmoothHigh = 0;
+  let ncsSpringScale = 1;
+  let ncsSpringVel = 0;
   let ncsRgb = { r: 242, g: 255, b: 73 };
 
   function buildNcsSphereGeometry() {
@@ -248,24 +252,37 @@
     }
   }
 
-  function renderNcsSphere(dtSec, bass, mid, high, spectrum) {
+  function renderNcsSphere(dtSec, drive, bass, mid, high, spectrum) {
     if (!ncsCtx || !ncsCanvasEl) return;
 
     const w = ncsCanvasEl.width;
     const h = ncsCanvasEl.height;
     const cx = w * 0.5;
     const cy = h * 0.5;
-    const baseRadius = w * 0.365;
+    // Leave generous headroom so big spring bounces + ripples never clip
+    const baseRadius = w * 0.285;
 
-    const reactivity = clamp((Number(settings.ncsReactivity) || 100) / 100, 0.25, 2.2);
+    const bounceAmt = clamp((Number(settings.ncsBounce ?? 150)) / 100, 0, 2.5);
+    const reactivity = clamp((Number(settings.ncsReactivity) || 130) / 100, 0.25, 2.5);
     const speed = clamp((Number(settings.ncsSpeed) || 100) / 100, 0, 2.5);
 
-    // Smooth energy envelopes for liquid wave motion
-    ncsSmoothBass += (bass - ncsSmoothBass) * 0.28;
-    ncsSmoothMid += (mid - ncsSmoothMid) * 0.22;
-    ncsSmoothHigh += (high - ncsSmoothHigh) * 0.25;
+    // Smooth energy envelopes
+    ncsSmoothBass += (bass - ncsSmoothBass) * 0.34;
+    ncsSmoothMid += (mid - ncsSmoothMid) * 0.32;
+    ncsSmoothHigh += (high - ncsSmoothHigh) * 0.30;
 
-    ncsTime += dtSec * (0.75 + speed * 0.85 + ncsSmoothBass * 0.45 * reactivity);
+    // Damped spring physics for punchy, bouncy-af vocal/beat expansion
+    const shapedDrive = Math.pow(clamp(drive, 0, 1.25), 0.72);
+    const targetScale = 1 + shapedDrive * 0.36 * bounceAmt;
+    const stiffness = 0.42;
+    const damping = 0.58;
+    ncsSpringVel = (ncsSpringVel + (targetScale - ncsSpringScale) * stiffness) * damping;
+    ncsSpringScale = clamp(ncsSpringScale + ncsSpringVel, 0.80, 1.56);
+
+    // Subtle vertical bounce hop coupled to spring velocity
+    const hopOffsetY = -Math.max(0, (ncsSpringScale - 1)) * h * 0.08 * Math.min(bounceAmt, 1.6);
+
+    ncsTime += dtSec * (0.7 + speed * 0.85 + shapedDrive * 0.9 * reactivity);
 
     const rotY = ncsTime * 0.55;
     const rotX = 0.28 + Math.sin(ncsTime * 0.38) * 0.22;
@@ -278,42 +295,44 @@
 
     ncsCtx.clearRect(0, 0, w, h);
 
-    // Soft glowing outer rim aura behind the sphere
-    const pulseScale = 1 + ncsSmoothBass * 0.14 * reactivity;
-    const auraRadius = baseRadius * pulseScale * 1.24;
+    // Soft glowing outer rim aura that surges with voice/beat bounce
+    const auraRadius = baseRadius * ncsSpringScale * 1.32;
     const auraGrad = ncsCtx.createRadialGradient(
-      cx, cy, baseRadius * pulseScale * 0.62,
-      cx, cy, auraRadius
+      cx, cy + hopOffsetY, baseRadius * ncsSpringScale * 0.55,
+      cx, cy + hopOffsetY, auraRadius
     );
-    const auraAlpha = clamp(0.16 + ncsSmoothBass * 0.26 * reactivity, 0.12, 0.48);
+    const auraAlpha = clamp(0.16 + shapedDrive * 0.38 * Math.max(0.5, bounceAmt), 0.14, 0.62);
     auraGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0)`);
-    auraGrad.addColorStop(0.68, `rgba(${r}, ${g}, ${b}, ${(auraAlpha * 0.85).toFixed(3)})`);
+    auraGrad.addColorStop(0.64, `rgba(${r}, ${g}, ${b}, ${(auraAlpha * 0.9).toFixed(3)})`);
     auraGrad.addColorStop(0.84, `rgba(${r}, ${g}, ${b}, ${(auraAlpha * 0.45).toFixed(3)})`);
     auraGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
 
     ncsCtx.globalCompositeOperation = 'source-over';
     ncsCtx.fillStyle = auraGrad;
     ncsCtx.beginPath();
-    ncsCtx.arc(cx, cy, auraRadius, 0, Math.PI * 2);
+    ncsCtx.arc(cx, cy + hopOffsetY, auraRadius, 0, Math.PI * 2);
     ncsCtx.fill();
 
     // Additive blending creates the intense glowing rim where edge dots overlap
     ncsCtx.globalCompositeOperation = 'lighter';
 
-    const dotBase = Math.max(0.85, w / 250);
+    const dotBase = Math.max(0.9, w / 235);
     const focal = 2.6;
+    const waveEnergy1 = 0.03 + (ncsSmoothMid * 0.12 + shapedDrive * 0.16);
+    const waveEnergy2 = 0.025 + (ncsSmoothBass * 0.11 + shapedDrive * 0.15);
+    const waveEnergy3 = 0.018 + (ncsSmoothHigh * 0.08 + shapedDrive * 0.09);
 
     for (let i = 0; i < ncsVertices.length; i++) {
       const v = ncsVertices[i];
       const specVal = spectrum ? spectrum[v.binIdx] : 0;
 
-      // Multi-lobe organic surface wave deformation (NCS-style ripples)
-      const w1 = Math.sin(v.phi * 3 + ncsTime * 2.1 + v.theta * 2.2) * (0.04 + ncsSmoothMid * 0.13);
-      const w2 = Math.cos(v.theta * 4 - ncsTime * 1.6 + v.phi * 2) * (0.03 + ncsSmoothBass * 0.14);
-      const w3 = Math.sin((v.ux * 4.5 + v.uy * 4.0 - v.uz * 3.5) + ncsTime * 2.6) * (0.02 + ncsSmoothHigh * 0.09);
-      const waveDisp = (w1 + w2 + w3 + specVal * 0.11) * reactivity;
+      // Multi-lobe organic surface wave deformation
+      const w1 = Math.sin(v.phi * 3 + ncsTime * 2.4 + v.theta * 2.2) * waveEnergy1;
+      const w2 = Math.cos(v.theta * 4 - ncsTime * 1.9 + v.phi * 2) * waveEnergy2;
+      const w3 = Math.sin((v.ux * 4.5 + v.uy * 4.0 - v.uz * 3.5) + ncsTime * 3.0) * waveEnergy3;
+      const waveDisp = (w1 + w2 + w3 + specVal * 0.12) * reactivity;
 
-      const rad = pulseScale + waveDisp;
+      const rad = ncsSpringScale + waveDisp;
       const sx = v.ux * rad;
       const sy = v.uy * rad;
       const sz = v.uz * rad;
@@ -326,7 +345,7 @@
 
       const persp = focal / (focal - rz * 0.42);
       const px = cx + rx * baseRadius * persp;
-      const py = cy + ry * baseRadius * persp;
+      const py = cy + hopOffsetY + ry * baseRadius * persp;
 
       // Fresnel-like rim factor: 1 near silhouette edge, 0 at center
       const zNorm = clamp(rz / Math.max(0.01, rad), -1, 1);
@@ -335,16 +354,16 @@
 
       let alpha;
       let dotRadius;
-      if (rim > 0.68) {
-        const rimBoost = (rim - 0.68) / 0.32;
-        alpha = clamp(0.32 + rimBoost * 0.62 + ncsSmoothBass * 0.18 * reactivity, 0.2, 0.96);
-        dotRadius = dotBase * (1.05 + rimBoost * 0.85) * persp;
+      if (rim > 0.66) {
+        const rimBoost = (rim - 0.66) / 0.34;
+        alpha = clamp(0.36 + rimBoost * 0.60 + shapedDrive * 0.25, 0.24, 0.98);
+        dotRadius = dotBase * (1.05 + rimBoost * 0.9 + shapedDrive * 0.25) * persp;
       } else if (isFront) {
-        alpha = clamp(0.18 + rim * 0.35 + specVal * 0.22 * reactivity, 0.12, 0.65);
-        dotRadius = dotBase * (0.72 + rim * 0.4) * persp;
+        alpha = clamp(0.20 + rim * 0.36 + (specVal * 0.22 + shapedDrive * 0.18), 0.14, 0.72);
+        dotRadius = dotBase * (0.74 + rim * 0.42) * persp;
       } else {
-        alpha = clamp(0.06 + rim * 0.18, 0.04, 0.26);
-        dotRadius = dotBase * 0.62 * persp;
+        alpha = clamp(0.07 + rim * 0.18, 0.05, 0.28);
+        dotRadius = dotBase * 0.64 * persp;
       }
 
       ncsCtx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
@@ -401,7 +420,7 @@
       resizeNcsCanvas(size);
       // Draw an idle frame immediately if video is paused so the sphere is visible when switching modes
       if (!currentVideo || currentVideo.paused || currentVideo.ended) {
-        renderNcsSphere(0.016, 0, 0, 0, null);
+        renderNcsSphere(0.016, 0, 0, 0, 0, null);
       }
     } else {
       updateSpriteImage();
@@ -661,7 +680,9 @@
     prevVocalRms = 0;
     setState('idle');
     if (settings.mode === 'ncs' && settings.visible) {
-      renderNcsSphere(0.016, 0, 0, 0, null);
+      ncsSpringScale = 1;
+      ncsSpringVel = 0;
+      renderNcsSphere(0.016, 0, 0, 0, 0, null);
     }
   }
 
@@ -818,9 +839,16 @@
     const { vocalLevel, bassNorm, midNorm, highNorm } = analyzeAudio(hook);
 
     if (settings.mode === 'ncs') {
-      // In NCS mode, report overall beat/audio energy to the popup meter
-      currentLevel = clamp(Math.round((bassNorm * 0.5 + midNorm * 0.35 + highNorm * 0.15) * 100), 0, 100);
-      renderNcsSphere(dtSec, bassNorm, midNorm, highNorm, ncsSpectrum32);
+      const reactToVoice = (settings.ncsSource || 'voice') === 'voice';
+      const drive = reactToVoice
+        ? clamp(vocalLevel / 48, 0, 1.25)
+        : clamp(bassNorm * 0.65 + midNorm * 0.45 + highNorm * 0.2, 0, 1.25);
+
+      currentLevel = reactToVoice
+        ? vocalLevel
+        : clamp(Math.round((bassNorm * 0.5 + midNorm * 0.35 + highNorm * 0.15) * 100), 0, 100);
+
+      renderNcsSphere(dtSec, drive, bassNorm, midNorm, highNorm, ncsSpectrum32);
     } else {
       currentLevel = vocalLevel;
 

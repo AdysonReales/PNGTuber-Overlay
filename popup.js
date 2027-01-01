@@ -17,7 +17,9 @@
     x: 0.78,
     y: 0.56,
     ncsColor: '#f2ff49',
-    ncsReactivity: 100,
+    ncsSource: 'voice',
+    ncsBounce: 150,
+    ncsReactivity: 130,
     ncsSpeed: 100
   };
 
@@ -95,8 +97,12 @@
   const valHold = document.getElementById('val-hold');
   const valScale = document.getElementById('val-scale');
 
+  const btnNcsVoice = document.getElementById('btn-ncs-voice');
+  const btnNcsAll = document.getElementById('btn-ncs-all');
   const inputNcsColor = document.getElementById('input-ncs-color');
   const valNcsColor = document.getElementById('val-ncs-color');
+  const rangeNcsBounce = document.getElementById('range-ncs-bounce');
+  const valNcsBounce = document.getElementById('val-ncs-bounce');
   const rangeNcsReactivity = document.getElementById('range-ncs-reactivity');
   const valNcsReactivity = document.getElementById('val-ncs-reactivity');
   const rangeNcsSpeed = document.getElementById('range-ncs-speed');
@@ -173,7 +179,12 @@
     togglesGrid.style.gridTemplateColumns = isNcs ? '1fr' : 'repeat(3, 1fr)';
 
     if (isNcs) {
-      meterLabel.textContent = 'Full-Spectrum Beat Energy';
+      const isVoice = (settings.ncsSource || 'voice') === 'voice';
+      btnNcsVoice.classList.toggle('active', isVoice);
+      btnNcsAll.classList.toggle('active', !isVoice);
+      meterLabel.textContent = isVoice
+        ? 'NCS Voice Bounce Energy'
+        : 'NCS Full-Spectrum Beat Energy';
     } else {
       meterLabel.textContent = settings.strictVocal
         ? 'Vocal Activity (Drum-Filtered)'
@@ -207,6 +218,9 @@
 
     rangeScale.value = settings.scale;
     valScale.textContent = `${settings.scale}%`;
+
+    rangeNcsBounce.value = settings.ncsBounce ?? 150;
+    valNcsBounce.textContent = `${settings.ncsBounce ?? 150}%`;
 
     rangeNcsReactivity.value = settings.ncsReactivity;
     valNcsReactivity.textContent = `${settings.ncsReactivity}%`;
@@ -410,6 +424,22 @@
     inputNcsColor.addEventListener('input', () => {
       saveSettings({ ncsColor: inputNcsColor.value });
       syncColorSwatches();
+    });
+
+    btnNcsVoice.addEventListener('click', () => {
+      saveSettings({ ncsSource: 'voice' });
+      syncModeUI();
+    });
+
+    btnNcsAll.addEventListener('click', () => {
+      saveSettings({ ncsSource: 'all' });
+      syncModeUI();
+    });
+
+    rangeNcsBounce.addEventListener('input', () => {
+      const val = Number(rangeNcsBounce.value);
+      valNcsBounce.textContent = `${val}%`;
+      saveSettings({ ncsBounce: val });
     });
 
     rangeNcsReactivity.addEventListener('input', () => {
