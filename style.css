@@ -1,0 +1,138 @@
+#yt-pngtuber-overlay {
+  position: absolute;
+  z-index: 60;
+  box-sizing: border-box;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  border-radius: 10px;
+  border: 1.5px solid transparent;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.18s ease;
+  pointer-events: auto;
+}
+
+#yt-pngtuber-overlay:hover {
+  border-color: rgba(250, 30, 78, 0.55);
+  box-shadow: 0 0 0 1px rgba(250, 30, 78, 0.2);
+}
+
+#yt-pngtuber-overlay.yt-pngtuber-dragging,
+#yt-pngtuber-overlay.yt-pngtuber-resizing {
+  cursor: grabbing;
+  border-color: rgba(250, 30, 78, 0.85);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+#yt-pngtuber-overlay.yt-pngtuber-hidden {
+  display: none !important;
+}
+
+#yt-pngtuber-overlay.yt-pngtuber-clickthrough {
+  pointer-events: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+.yt-pngtuber-bounce-wrap {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  transform-origin: center bottom;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.yt-pngtuber-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));
+  transition: transform 0.12s ease;
+}
+
+.yt-pngtuber-img.yt-pngtuber-flipped {
+  transform: scaleX(-1);
+}
+
+/* Classic PNGTuber bounce + subtle squash & stretch */
+@keyframes yt-pngtuber-hop {
+  0% {
+    transform: translateY(0) scale(1, 1);
+  }
+  28% {
+    transform: translateY(-9px) scale(0.96, 1.05);
+  }
+  65% {
+    transform: translateY(1px) scale(1.03, 0.97);
+  }
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+}
+
+@keyframes yt-pngtuber-hop-loud {
+  0% {
+    transform: translateY(0) scale(1, 1);
+  }
+  25% {
+    transform: translateY(-13px) scale(0.94, 1.08);
+  }
+  60% {
+    transform: translateY(2px) scale(1.05, 0.95);
+  }
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+}
+
+.yt-pngtuber-bounce-wrap.yt-pngtuber-bounce {
+  animation: yt-pngtuber-hop 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.yt-pngtuber-bounce-wrap.yt-pngtuber-bounce-loud {
+  animation: yt-pngtuber-hop-loud 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Subtle corner resize handle visible on hover */
+.yt-pngtuber-resize-handle {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  opacity: 0;
+  border-radius: 4px;
+  background: rgba(18, 16, 26, 0.78);
+  border: 1.5px solid rgba(250, 30, 78, 0.9);
+  transition: opacity 0.16s ease, transform 0.12s ease;
+  pointer-events: auto;
+}
+
+.yt-pngtuber-resize-handle::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid #ffffff;
+  border-bottom: 2px solid #ffffff;
+  border-radius: 1px;
+}
+
+#yt-pngtuber-overlay:hover .yt-pngtuber-resize-handle,
+#yt-pngtuber-overlay.yt-pngtuber-resizing .yt-pngtuber-resize-handle {
+  opacity: 1;
+}
+
+#yt-pngtuber-overlay.yt-pngtuber-clickthrough .yt-pngtuber-resize-handle {
+  display: none;
+}

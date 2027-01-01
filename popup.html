@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube PNGTuber Overlay</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <img src="assets/icon48.png" alt="" class="brand-icon" />
+        <div>
+          <h1 class="brand-title">PNGTuber Overlay</h1>
+          <p class="brand-sub">Toggle: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd></p>
+        </div>
+      </div>
+      <label class="switch" title="Show or hide overlay">
+        <input type="checkbox" id="toggle-visible" />
+        <span class="switch-slider"></span>
+      </label>
+    </header>
+
+    <section class="card meter-card">
+      <div class="meter-header">
+        <span class="section-label">Vocal Activity (300–3000 Hz)</span>
+        <span id="live-state-badge" class="state-badge state-idle">IDLE</span>
+      </div>
+      <div class="meter-track">
+        <div id="meter-fill" class="meter-fill"></div>
+        <div id="marker-talk" class="meter-marker marker-talk" title="Talk threshold"></div>
+        <div id="marker-loud" class="meter-marker marker-loud" title="Loud threshold"></div>
+      </div>
+      <p id="meter-hint" class="meter-hint">Open and play a YouTube video to see live vocal levels.</p>
+    </section>
+
+    <section class="card">
+      <h2 class="section-title">Voice Detection</h2>
+
+      <div class="control-row">
+        <div class="control-label">
+          <span>Talk Threshold</span>
+          <span id="val-talk" class="control-value">14</span>
+        </div>
+        <input type="range" id="range-talk" min="1" max="90" step="1" />
+      </div>
+
+      <div class="control-row">
+        <div class="control-label">
+          <span>Loud / Shout Threshold</span>
+          <span id="val-loud" class="control-value">48</span>
+        </div>
+        <input type="range" id="range-loud" min="10" max="100" step="1" />
+      </div>
+
+      <div class="control-row">
+        <div class="control-label">
+          <span>Anti-Flicker Hold</span>
+          <span id="val-hold" class="control-value">140 ms</span>
+        </div>
+        <input type="range" id="range-hold" min="50" max="300" step="10" />
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-header-row">
+        <h2 class="section-title">Overlay Layout</h2>
+        <button type="button" id="btn-reset-layout" class="btn-ghost">Reset Pos</button>
+      </div>
+
+      <div class="control-row">
+        <div class="control-label">
+          <span>Character Scale</span>
+          <span id="val-scale" class="control-value">100%</span>
+        </div>
+        <input type="range" id="range-scale" min="35" max="260" step="5" />
+      </div>
+
+      <div class="toggles-grid">
+        <label class="toggle-chip">
+          <input type="checkbox" id="toggle-bounce" />
+          <span>Bounce</span>
+        </label>
+        <label class="toggle-chip">
+          <input type="checkbox" id="toggle-flip" />
+          <span>Flip / Mirror</span>
+        </label>
+        <label class="toggle-chip">
+          <input type="checkbox" id="toggle-clickthrough" />
+          <span>Click-Through</span>
+        </label>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="section-title">Action Sprites <span class="muted">(PNG / GIF / WebP)</span></h2>
+      <div id="sprite-list" class="sprite-list"></div>
+    </section>
+
+    <div id="toast" class="toast" aria-live="polite"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
