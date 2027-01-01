@@ -5,6 +5,8 @@
 
   const DEFAULT_SETTINGS = {
     mode: 'pngtuber',
+    inputSource: 'youtube',
+    micGain: 130,
     visible: true,
     strictVocal: true,
     talkThreshold: 14,
@@ -78,6 +80,14 @@
   const toggleVisible = document.getElementById('toggle-visible');
   const btnModePngtuber = document.getElementById('btn-mode-pngtuber');
   const btnModeNcs = document.getElementById('btn-mode-ncs');
+  const btnInputYoutube = document.getElementById('btn-input-youtube');
+  const btnInputMic = document.getElementById('btn-input-mic');
+  const micControls = document.getElementById('mic-controls');
+  const rangeMicGain = document.getElementById('range-mic-gain');
+  const valMicGain = document.getElementById('val-mic-gain');
+  const micErrorRow = document.getElementById('mic-error-row');
+  const micErrorText = document.getElementById('mic-error-text');
+  const btnRetryMic = document.getElementById('btn-retry-mic');
 
   const cardVoice = document.getElementById('card-voice');
   const cardNcs = document.getElementById('card-ncs');
@@ -178,17 +188,25 @@
     chipFlip.classList.toggle('hidden', isNcs);
     togglesGrid.style.gridTemplateColumns = isNcs ? '1fr' : 'repeat(3, 1fr)';
 
+    const isMic = (settings.inputSource || 'youtube') === 'mic';
+    btnInputYoutube.classList.toggle('active', !isMic);
+    btnInputMic.classList.toggle('active', isMic);
+    micControls.classList.toggle('hidden', !isMic);
+    if (!isMic) {
+      micErrorRow.classList.add('hidden');
+    }
+
     if (isNcs) {
       const isVoice = (settings.ncsSource || 'voice') === 'voice';
       btnNcsVoice.classList.toggle('active', isVoice);
       btnNcsAll.classList.toggle('active', !isVoice);
-      meterLabel.textContent = isVoice
-        ? 'NCS Voice Bounce Energy'
-        : 'NCS Full-Spectrum Beat Energy';
+      meterLabel.textContent = isMic
+        ? 'Microphone NCS Energy'
+        : (isVoice ? 'NCS Voice Bounce Energy' : 'NCS Full-Spectrum Beat Energy');
     } else {
-      meterLabel.textContent = settings.strictVocal
-        ? 'Vocal Activity (Drum-Filtered)'
-        : 'Vocal Activity (Raw Bandpass)';
+      meterLabel.textContent = isMic
+        ? 'Microphone Vocal Level'
+        : (settings.strictVocal ? 'Vocal Activity (Drum-Filtered)' : 'Vocal Activity (Raw Bandpass)');
     }
 
     updateMeterMarkers();
@@ -206,6 +224,9 @@
   function syncControlsFromState() {
     toggleVisible.checked = Boolean(settings.visible);
     toggleStrictVocal.checked = Boolean(settings.strictVocal);
+
+    rangeMicGain.value = settings.micGain ?? 130;
+    valMicGain.textContent = `${settings.micGain ?? 130}%`;
 
     rangeTalk.value = settings.talkThreshold;
     valTalk.textContent = settings.talkThreshold;
@@ -370,6 +391,36 @@
       showToast('Switched to NCS Sphere mode');
     });
 
+    btnInputYoutube.addEventListener('click', () => {
+      if (settings.inputSource === 'youtube') return;
+      saveSettings({ inputSource: 'youtube' });
+      syncModeUI();
+      showToast('Audio input: YouTube video');
+    });
+
+    btnInputMic.addEventListener('click', () => {
+      if (settings.inputSource === 'mic') return;
+      saveSettings({ inputSource: 'mic' });
+      syncModeUI();
+      showToast('Audio input: Microphone (allow on YouTube tab)');
+    });
+
+    rangeMicGain.addEventListener('input', () => {
+      const val = Number(rangeMicGain.value);
+      valMicGain.textContent = `${val}%`;
+      saveSettings({ micGain: val });
+    });
+
+    btnRetryMic.addEventListener('click', () => {
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        const tab = tabs && tabs[0];
+        if (!tab || !tab.id) return;
+        chrome.tabs.sendMessage(tab.id, { type: 'RETRY_MIC' }, () => {
+          void chrome.runtime.lastError;
+        });
+      });
+    });
+
     toggleStrictVocal.addEventListener('change', () => {
       saveSettings({ strictVocal: toggleStrictVocal.checked });
       syncModeUI();
@@ -492,8 +543,17 @@
     meterFill.style.width = `${level}%`;
 
     const isNcs = (status.mode || settings.mode) === 'ncs';
+    const isMic = (status.inputSource || settings.inputSource) === 'mic';
+
+    if (isMic && (status.micStatus === 'denied' || status.micStatus === 'error')) {
+      micErrorRow.classList.remove('hidden');
+      micErrorText.textContent = status.micError || 'Microphone access blocked.';
+    } else {
+      micErrorRow.classList.add('hidden');
+    }
+
     if (isNcs) {
-      liveStateBadge.textContent = status.playing ? 'NCS LIVE' : 'PAUSED';
+      liveStateBadge.textContent = status.playing ? (isMic ? 'MIC LIVE' : 'NCS LIVE') : 'PAUSED';
       liveStateBadge.className = status.playing ? 'state-badge state-ncs' : 'state-badge state-idle';
     } else {
       const state = status.state || 'idle';
@@ -503,6 +563,16 @@
 
     if (!status.visible) {
       meterHint.textContent = 'Overlay is hidden. Toggle on to resume analysis.';
+    } else if (isMic) {
+      if (status.micStatus === 'requesting') {
+        meterHint.textContent = 'Click "Allow" on the microphone prompt on your YouTube tab.';
+      } else if (status.micStatus === 'denied' || status.micStatus === 'error') {
+        meterHint.textContent = 'Microphone unavailable. Check permission and click Retry.';
+      } else if (status.attached) {
+        meterHint.textContent = `Mic active (works even when video is paused): ${level} / 100`;
+      } else {
+        meterHint.textContent = 'Initializing microphone...';
+      }
     } else if (!status.playing) {
       meterHint.textContent = 'Video is paused — analysis pauses automatically to save CPU.';
     } else if (!status.attached) {

@@ -31,6 +31,30 @@
       </button>
     </div>
 
+    <section class="card input-card">
+      <div class="section-header-row">
+        <span class="section-label">Audio Input</span>
+        <div class="source-pills" role="group" aria-label="Audio Input Source">
+          <button type="button" id="btn-input-youtube" class="pill-btn active">YouTube</button>
+          <button type="button" id="btn-input-mic" class="pill-btn">Microphone</button>
+        </div>
+      </div>
+
+      <div id="mic-controls" class="mic-controls hidden">
+        <div class="control-row">
+          <div class="control-label">
+            <span>Mic Gain / Boost</span>
+            <span id="val-mic-gain" class="control-value">130%</span>
+          </div>
+          <input type="range" id="range-mic-gain" min="50" max="300" step="10" />
+        </div>
+        <div id="mic-error-row" class="mic-error-row hidden">
+          <span id="mic-error-text" class="mic-error-text"></span>
+          <button type="button" id="btn-retry-mic" class="btn-ghost">Retry</button>
+        </div>
+      </div>
+    </section>
+
     <section class="card meter-card">
       <div class="meter-header">
         <span id="meter-label" class="section-label">Vocal Activity (Drum-Filtered)</span>

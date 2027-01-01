@@ -8,6 +8,8 @@
 
   const DEFAULT_SETTINGS = {
     mode: 'pngtuber',        // 'pngtuber' | 'ncs'
+    inputSource: 'youtube',  // 'youtube' | 'mic'
+    micGain: 130,            // 50 - 300 (%) microphone boost
     visible: true,
     strictVocal: true,       // Drum/percussion rejection via spectral tonality & band ratios
     talkThreshold: 14,
@@ -73,6 +75,12 @@
   // Drag / resize interaction state
   let isInteracting = false;
   let attachDebounceTimer = null;
+
+  // Microphone audio hook state
+  let micHook = null;
+  let micStatus = 'idle'; // 'idle' | 'requesting' | 'active' | 'denied' | 'error'
+  let micError = '';
+  let micStartPromise = null;
 
   // NCS 3D Sphere precomputed geometry & state
   const NCS_LAT_RINGS = 38;
@@ -664,9 +672,156 @@
   }
 
   function resumeAudioContextIfNeeded(video) {
-    const hook = video ? videoAudioMap.get(video) : null;
+    const hook = settings.inputSource === 'mic'
+      ? micHook
+      : (video ? videoAudioMap.get(video) : null);
     if (hook && hook.ctx.state === 'suspended') {
       hook.ctx.resume().catch(() => {});
+    }
+  }
+
+  function stopMicCapture() {
+    micStartPromise = null;
+    if (micHook) {
+      try {
+        if (micHook.stream) {
+          micHook.stream.getTracks().forEach((t) => t.stop());
+        }
+        if (micHook.ctx && micHook.ctx.state !== 'closed') {
+          micHook.ctx.close().catch(() => {});
+        }
+      } catch (_) {}
+      micHook = null;
+    }
+    if (micStatus !== 'denied' && micStatus !== 'error') {
+      micStatus = 'idle';
+      micError = '';
+    }
+  }
+
+  async function startMicCapture() {
+    if (micHook) {
+      micStatus = 'active';
+      micError = '';
+      if (micHook.ctx.state === 'suspended') {
+        micHook.ctx.resume().catch(() => {});
+      }
+      return micHook;
+    }
+    if (micStartPromise) return micStartPromise;
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      micStatus = 'error';
+      micError = 'Microphone API unavailable on this page.';
+      return null;
+    }
+
+    micStatus = 'requesting';
+    micError = '';
+
+    micStartPromise = (async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          },
+          video: false
+        });
+
+        // User may have switched back to YouTube or hidden overlay while prompt was open
+        if (settings.inputSource !== 'mic' || !settings.visible) {
+          stream.getTracks().forEach((t) => t.stop());
+          micStatus = 'idle';
+          return null;
+        }
+
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AudioCtx();
+        const source = ctx.createMediaStreamSource(stream);
+
+        // NOTE: Never connect mic source to ctx.destination to avoid echo/feedback!
+        const gainNode = ctx.createGain();
+        gainNode.gain.value = clamp((Number(settings.micGain) || 130) / 100, 0.25, 4.0);
+        source.connect(gainNode);
+
+        const fullAnalyser = ctx.createAnalyser();
+        fullAnalyser.fftSize = 2048;
+        fullAnalyser.smoothingTimeConstant = 0.62;
+        gainNode.connect(fullAnalyser);
+
+        const highpass = ctx.createBiquadFilter();
+        highpass.type = 'highpass';
+        highpass.frequency.value = 280;
+        highpass.Q.value = 0.85;
+
+        const lowpass = ctx.createBiquadFilter();
+        lowpass.type = 'lowpass';
+        lowpass.frequency.value = 2800;
+        lowpass.Q.value = 0.85;
+
+        const vocalAnalyser = ctx.createAnalyser();
+        vocalAnalyser.fftSize = 1024;
+        vocalAnalyser.smoothingTimeConstant = 0.35;
+
+        gainNode.connect(highpass);
+        highpass.connect(lowpass);
+        lowpass.connect(vocalAnalyser);
+
+        const vocalTimeData = new Float32Array(vocalAnalyser.fftSize);
+        const fullFreqData = new Uint8Array(fullAnalyser.frequencyBinCount);
+
+        micHook = {
+          ctx,
+          source,
+          gainNode,
+          stream,
+          fullAnalyser,
+          vocalAnalyser,
+          vocalTimeData,
+          fullFreqData
+        };
+        micStatus = 'active';
+        micError = '';
+
+        // If user revokes mic or unplugs device
+        const track = stream.getAudioTracks()[0];
+        if (track) {
+          track.addEventListener('ended', () => {
+            if (micHook && micHook.stream === stream) {
+              stopMicCapture();
+              stopAnalysisLoop();
+            }
+          });
+        }
+
+        return micHook;
+      } catch (err) {
+        const name = err && err.name ? err.name : '';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          micStatus = 'denied';
+          micError = 'Mic permission denied. Allow microphone for youtube.com in your browser address bar.';
+        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          micStatus = 'error';
+          micError = 'No microphone detected.';
+        } else {
+          micStatus = 'error';
+          micError = (err && err.message) || 'Could not access microphone.';
+        }
+        console.warn('[YouTube PNGTuber Overlay] Mic capture failed:', err);
+        return null;
+      } finally {
+        micStartPromise = null;
+      }
+    })();
+
+    return micStartPromise;
+  }
+
+  function updateMicGain() {
+    if (micHook && micHook.gainNode) {
+      micHook.gainNode.gain.value = clamp((Number(settings.micGain) || 130) / 100, 0.25, 4.0);
     }
   }
 
@@ -816,13 +971,20 @@
   function analysisTick(nowMs) {
     rafId = null;
 
-    if (!settings.visible || !currentVideo || currentVideo.paused || currentVideo.ended) {
+    const isMic = settings.inputSource === 'mic';
+    if (!settings.visible) {
       currentLevel = 0;
       setState('idle');
       return;
     }
 
-    const hook = videoAudioMap.get(currentVideo);
+    if (!isMic && (!currentVideo || currentVideo.paused || currentVideo.ended)) {
+      currentLevel = 0;
+      setState('idle');
+      return;
+    }
+
+    const hook = isMic ? micHook : (currentVideo ? videoAudioMap.get(currentVideo) : null);
     if (!hook) {
       currentLevel = 0;
       setState('idle');
@@ -876,11 +1038,33 @@
   }
 
   function startAnalysisLoopIfPlaying() {
-    if (!settings.visible || !currentVideo) {
+    if (!settings.visible) {
       stopAnalysisLoop();
+      stopMicCapture();
       return;
     }
-    if (currentVideo.paused || currentVideo.ended) {
+
+    if (settings.inputSource === 'mic') {
+      startMicCapture().then((hook) => {
+        if (!hook || !settings.visible || settings.inputSource !== 'mic') {
+          stopAnalysisLoop();
+          return;
+        }
+        if (hook.ctx.state === 'suspended') {
+          hook.ctx.resume().catch(() => {});
+        }
+        if (rafId === null) {
+          ncsLastFrameMs = performance.now();
+          rafId = requestAnimationFrame(analysisTick);
+        }
+      });
+      return;
+    }
+
+    // YouTube audio mode: ensure mic is released
+    stopMicCapture();
+
+    if (!currentVideo || currentVideo.paused || currentVideo.ended) {
       stopAnalysisLoop();
       return;
     }
@@ -910,7 +1094,7 @@
     };
 
     const onPauseOrEnd = () => {
-      if (video === currentVideo) {
+      if (video === currentVideo && settings.inputSource !== 'mic') {
         stopAnalysisLoop();
       }
     };
@@ -934,9 +1118,9 @@
     if (video) {
       currentVideo = video;
       bindVideoEvents(video);
-      if (!video.paused && !video.ended) {
-        startAnalysisLoopIfPlaying();
-      }
+    }
+    if (settings.inputSource === 'mic' || (video && !video.paused && !video.ended)) {
+      startAnalysisLoopIfPlaying();
     }
   }
 
@@ -995,16 +1179,27 @@
     if (changes.settings && changes.settings.newValue) {
       const prevVisible = settings.visible;
       const prevMode = settings.mode;
+      const prevInput = settings.inputSource;
       settings = { ...DEFAULT_SETTINGS, ...changes.settings.newValue };
       ncsRgb = hexToRgb(settings.ncsColor);
+      updateMicGain();
       applyOverlayStyles();
 
-      if (settings.visible && (!prevVisible || prevMode !== settings.mode)) {
-        scheduleNextBlink();
-        startAnalysisLoopIfPlaying();
-      } else if (!settings.visible && prevVisible) {
+      if (!settings.visible) {
         clearBlinkTimers();
         stopAnalysisLoop();
+        stopMicCapture();
+      } else if (
+        !prevVisible ||
+        prevMode !== settings.mode ||
+        prevInput !== settings.inputSource
+      ) {
+        if (prevInput !== settings.inputSource && settings.inputSource === 'mic') {
+          micStatus = 'idle';
+          micError = '';
+        }
+        scheduleNextBlink();
+        startAnalysisLoopIfPlaying();
       }
     }
 
@@ -1020,14 +1215,32 @@
     if (!msg || !msg.type) return;
 
     if (msg.type === 'GET_LIVE_STATUS') {
+      const isMic = settings.inputSource === 'mic';
       sendResponse({
         mode: settings.mode,
+        inputSource: settings.inputSource,
+        micStatus,
+        micError,
         level: currentLevel,
         state: currentState,
-        attached: Boolean(currentVideo && videoAudioMap.has(currentVideo)),
-        playing: Boolean(currentVideo && !currentVideo.paused && !currentVideo.ended),
+        attached: isMic
+          ? Boolean(micHook)
+          : Boolean(currentVideo && videoAudioMap.has(currentVideo)),
+        playing: isMic
+          ? Boolean(micHook)
+          : Boolean(currentVideo && !currentVideo.paused && !currentVideo.ended),
         visible: settings.visible
       });
+      return;
+    }
+
+    if (msg.type === 'RETRY_MIC') {
+      micStatus = 'idle';
+      micError = '';
+      if (settings.inputSource === 'mic' && settings.visible) {
+        startAnalysisLoopIfPlaying();
+      }
+      sendResponse({ ok: true });
       return;
     }
 

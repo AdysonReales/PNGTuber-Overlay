@@ -175,6 +175,34 @@ body::-webkit-scrollbar-thumb {
   color: #ffffff;
 }
 
+.input-card {
+  gap: 8px;
+}
+
+.mic-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.mic-error-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: rgba(250, 30, 78, 0.12);
+  border: 1px solid rgba(250, 30, 78, 0.4);
+  border-radius: 7px;
+}
+
+.mic-error-text {
+  font-size: 11px;
+  color: #ff8fa8;
+  line-height: 1.3;
+}
+
 /* Header */
 .header {
   display: flex;

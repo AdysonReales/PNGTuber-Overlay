@@ -6,8 +6,9 @@ When a video plays, the extension analyzes the video's audio in real time—filt
 
 ## Features
 
+- **YouTube Audio or Live Microphone Input:** Switch anytime between analyzing the YouTube video's audio or your own **Microphone** (with a **Mic Gain / Boost** slider, echo/noise suppression, zero mic loopback, and continuous reactivity even when the YouTube video is paused).
 - **Drum-Resistant Vocal Detection (Web Audio API):** Hooks into YouTube's `<video>` element while keeping original audio playback untouched. Uses a 280–2800 Hz vocal bandpass filter combined with full-spectrum FFT kick/sub-bass rejection, snare/hi-hat high-frequency noise rejection, harmonic crest-factor filtering, and percussive transient suppression (toggleable via **Reject Drums**) alongside Talk Threshold, Loud Threshold, and Anti-Flicker Hold sliders.
-- **Two Switchable Overlay Modes (`PNGTuber` / `NCS Sphere`):** Switch instantly in the popup between your custom PNGTuber character and an **NCS-style 3D glowing particle wave sphere** with full-spectrum bass/mid/high surface ripples, Fresnel rim glow, custom glow color picker, wave reactivity, and rotation speed controls.
+- **Two Switchable Overlay Modes (`PNGTuber` / `NCS Sphere`):** Switch instantly in the popup between your custom PNGTuber character and an **NCS-style 3D glowing particle wave sphere** with damped spring-physics bounce (**Bounce Intensity** adjuster), Voice / All Audio mode, Fresnel rim glow, custom glow color picker, wave reactivity, and rotation speed controls.
 - **Custom Action Sprites:** Upload PNG, GIF, or WebP images in the popup for **Idle**, **Talking**, **Loud / Shout**, **Idle Blink**, and **Talking Blink**, with live thumbnails and per-slot Reset/Clear controls.
 - **In-Player Overlay & Fullscreen Support:** Mounted directly inside `#movie_player` so your character stays visible in Normal, Theater, and Fullscreen modes.
 - **Drag, Resize, Flip & Click-Through:** Drag anywhere inside the player, resize via the hover corner handle or Scale slider, mirror horizontally (`scaleX(-1)`), toggle bounce animation, or enable Click-Through once positioned.
