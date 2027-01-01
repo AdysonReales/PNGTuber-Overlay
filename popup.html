@@ -22,9 +22,18 @@
       </label>
     </header>
 
+    <div class="mode-switcher" role="tablist" aria-label="Overlay Mode">
+      <button type="button" id="btn-mode-pngtuber" class="mode-btn active" role="tab" aria-selected="true">
+        PNGTuber
+      </button>
+      <button type="button" id="btn-mode-ncs" class="mode-btn" role="tab" aria-selected="false">
+        NCS Sphere
+      </button>
+    </div>
+
     <section class="card meter-card">
       <div class="meter-header">
-        <span class="section-label">Vocal Activity (300–3000 Hz)</span>
+        <span id="meter-label" class="section-label">Vocal Activity (Drum-Filtered)</span>
         <span id="live-state-badge" class="state-badge state-idle">IDLE</span>
       </div>
       <div class="meter-track">
@@ -32,11 +41,18 @@
         <div id="marker-talk" class="meter-marker marker-talk" title="Talk threshold"></div>
         <div id="marker-loud" class="meter-marker marker-loud" title="Loud threshold"></div>
       </div>
-      <p id="meter-hint" class="meter-hint">Open and play a YouTube video to see live vocal levels.</p>
+      <p id="meter-hint" class="meter-hint">Open and play a YouTube video to see live audio levels.</p>
     </section>
 
-    <section class="card">
-      <h2 class="section-title">Voice Detection</h2>
+    <!-- PNGTuber Voice Detection Card -->
+    <section id="card-voice" class="card">
+      <div class="section-header-row">
+        <h2 class="section-title">Voice Detection</h2>
+        <label class="inline-toggle" title="Rejects kicks, snares, hi-hats, and broadband percussion">
+          <input type="checkbox" id="toggle-strict-vocal" />
+          <span>Reject Drums</span>
+        </label>
+      </div>
 
       <div class="control-row">
         <div class="control-label">
@@ -63,6 +79,43 @@
       </div>
     </section>
 
+    <!-- NCS Sphere Style Card -->
+    <section id="card-ncs" class="card hidden">
+      <h2 class="section-title">NCS Particle Sphere</h2>
+
+      <div class="control-row">
+        <div class="control-label">
+          <span>Glow Color</span>
+          <span id="val-ncs-color" class="control-value">#F2FF49</span>
+        </div>
+        <div class="color-row">
+          <button type="button" class="swatch" data-color="#f2ff49" style="background:#f2ff49" title="NCS Yellow"></button>
+          <button type="button" class="swatch" data-color="#fa1e4e" style="background:#fa1e4e" title="GX Crimson"></button>
+          <button type="button" class="swatch" data-color="#00f0ff" style="background:#00f0ff" title="Electric Cyan"></button>
+          <button type="button" class="swatch" data-color="#b84dff" style="background:#b84dff" title="Neon Purple"></button>
+          <button type="button" class="swatch" data-color="#30d158" style="background:#30d158" title="Acid Green"></button>
+          <button type="button" class="swatch" data-color="#ffffff" style="background:#ffffff" title="Pure White"></button>
+          <input type="color" id="input-ncs-color" class="color-picker" title="Custom color" />
+        </div>
+      </div>
+
+      <div class="control-row">
+        <div class="control-label">
+          <span>Wave Reactivity</span>
+          <span id="val-ncs-reactivity" class="control-value">100%</span>
+        </div>
+        <input type="range" id="range-ncs-reactivity" min="30" max="200" step="5" />
+      </div>
+
+      <div class="control-row">
+        <div class="control-label">
+          <span>Rotation Speed</span>
+          <span id="val-ncs-speed" class="control-value">100%</span>
+        </div>
+        <input type="range" id="range-ncs-speed" min="0" max="250" step="10" />
+      </div>
+    </section>
+
     <section class="card">
       <div class="section-header-row">
         <h2 class="section-title">Overlay Layout</h2>
@@ -71,18 +124,18 @@
 
       <div class="control-row">
         <div class="control-label">
-          <span>Character Scale</span>
+          <span>Overlay Scale</span>
           <span id="val-scale" class="control-value">100%</span>
         </div>
         <input type="range" id="range-scale" min="35" max="260" step="5" />
       </div>
 
-      <div class="toggles-grid">
-        <label class="toggle-chip">
+      <div id="toggles-grid" class="toggles-grid">
+        <label id="chip-bounce" class="toggle-chip">
           <input type="checkbox" id="toggle-bounce" />
           <span>Bounce</span>
         </label>
-        <label class="toggle-chip">
+        <label id="chip-flip" class="toggle-chip">
           <input type="checkbox" id="toggle-flip" />
           <span>Flip / Mirror</span>
         </label>
@@ -93,7 +146,7 @@
       </div>
     </section>
 
-    <section class="card">
+    <section id="card-sprites" class="card">
       <h2 class="section-title">Action Sprites <span class="muted">(PNG / GIF / WebP)</span></h2>
       <div id="sprite-list" class="sprite-list"></div>
     </section>

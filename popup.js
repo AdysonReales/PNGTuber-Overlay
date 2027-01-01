@@ -1,10 +1,12 @@
 (() => {
   'use strict';
 
-  const MAX_FILE_BYTES = 2.5 * 1024 * 1024; // 2.5 MB per sprite to stay within chrome.storage.local quota
+  const MAX_FILE_BYTES = 2.5 * 1024 * 1024;
 
   const DEFAULT_SETTINGS = {
+    mode: 'pngtuber',
     visible: true,
+    strictVocal: true,
     talkThreshold: 14,
     loudThreshold: 48,
     holdMs: 140,
@@ -13,7 +15,10 @@
     bounce: true,
     clickThrough: false,
     x: 0.78,
-    y: 0.56
+    y: 0.56,
+    ncsColor: '#f2ff49',
+    ncsReactivity: 100,
+    ncsSpeed: 100
   };
 
   const DEFAULT_SPRITES = {
@@ -69,6 +74,17 @@
 
   // DOM references
   const toggleVisible = document.getElementById('toggle-visible');
+  const btnModePngtuber = document.getElementById('btn-mode-pngtuber');
+  const btnModeNcs = document.getElementById('btn-mode-ncs');
+
+  const cardVoice = document.getElementById('card-voice');
+  const cardNcs = document.getElementById('card-ncs');
+  const cardSprites = document.getElementById('card-sprites');
+  const chipBounce = document.getElementById('chip-bounce');
+  const chipFlip = document.getElementById('chip-flip');
+  const togglesGrid = document.getElementById('toggles-grid');
+
+  const toggleStrictVocal = document.getElementById('toggle-strict-vocal');
   const rangeTalk = document.getElementById('range-talk');
   const rangeLoud = document.getElementById('range-loud');
   const rangeHold = document.getElementById('range-hold');
@@ -79,11 +95,20 @@
   const valHold = document.getElementById('val-hold');
   const valScale = document.getElementById('val-scale');
 
+  const inputNcsColor = document.getElementById('input-ncs-color');
+  const valNcsColor = document.getElementById('val-ncs-color');
+  const rangeNcsReactivity = document.getElementById('range-ncs-reactivity');
+  const valNcsReactivity = document.getElementById('val-ncs-reactivity');
+  const rangeNcsSpeed = document.getElementById('range-ncs-speed');
+  const valNcsSpeed = document.getElementById('val-ncs-speed');
+  const colorSwatches = Array.from(document.querySelectorAll('.swatch'));
+
   const toggleBounce = document.getElementById('toggle-bounce');
   const toggleFlip = document.getElementById('toggle-flip');
   const toggleClickthrough = document.getElementById('toggle-clickthrough');
   const btnResetLayout = document.getElementById('btn-reset-layout');
 
+  const meterLabel = document.getElementById('meter-label');
   const meterFill = document.getElementById('meter-fill');
   const markerTalk = document.getElementById('marker-talk');
   const markerLoud = document.getElementById('marker-loud');
@@ -124,12 +149,52 @@
   }
 
   function updateMeterMarkers() {
+    const isNcs = settings.mode === 'ncs';
+    markerTalk.classList.toggle('hidden', isNcs);
+    markerLoud.classList.toggle('hidden', isNcs);
     markerTalk.style.left = `${settings.talkThreshold}%`;
     markerLoud.style.left = `${settings.loudThreshold}%`;
   }
 
+  function syncModeUI() {
+    const isNcs = settings.mode === 'ncs';
+
+    btnModePngtuber.classList.toggle('active', !isNcs);
+    btnModePngtuber.setAttribute('aria-selected', String(!isNcs));
+    btnModeNcs.classList.toggle('active', isNcs);
+    btnModeNcs.setAttribute('aria-selected', String(isNcs));
+
+    cardVoice.classList.toggle('hidden', isNcs);
+    cardSprites.classList.toggle('hidden', isNcs);
+    cardNcs.classList.toggle('hidden', !isNcs);
+
+    chipBounce.classList.toggle('hidden', isNcs);
+    chipFlip.classList.toggle('hidden', isNcs);
+    togglesGrid.style.gridTemplateColumns = isNcs ? '1fr' : 'repeat(3, 1fr)';
+
+    if (isNcs) {
+      meterLabel.textContent = 'Full-Spectrum Beat Energy';
+    } else {
+      meterLabel.textContent = settings.strictVocal
+        ? 'Vocal Activity (Drum-Filtered)'
+        : 'Vocal Activity (Raw Bandpass)';
+    }
+
+    updateMeterMarkers();
+  }
+
+  function syncColorSwatches() {
+    const current = (settings.ncsColor || '#f2ff49').toLowerCase();
+    inputNcsColor.value = current;
+    valNcsColor.textContent = current.toUpperCase();
+    for (const sw of colorSwatches) {
+      sw.classList.toggle('active', sw.dataset.color.toLowerCase() === current);
+    }
+  }
+
   function syncControlsFromState() {
     toggleVisible.checked = Boolean(settings.visible);
+    toggleStrictVocal.checked = Boolean(settings.strictVocal);
 
     rangeTalk.value = settings.talkThreshold;
     valTalk.textContent = settings.talkThreshold;
@@ -143,11 +208,18 @@
     rangeScale.value = settings.scale;
     valScale.textContent = `${settings.scale}%`;
 
+    rangeNcsReactivity.value = settings.ncsReactivity;
+    valNcsReactivity.textContent = `${settings.ncsReactivity}%`;
+
+    rangeNcsSpeed.value = settings.ncsSpeed;
+    valNcsSpeed.textContent = `${settings.ncsSpeed}%`;
+
     toggleBounce.checked = Boolean(settings.bounce);
     toggleFlip.checked = Boolean(settings.flipped);
     toggleClickthrough.checked = Boolean(settings.clickThrough);
 
-    updateMeterMarkers();
+    syncColorSwatches();
+    syncModeUI();
   }
 
   function handleFileUpload(slot, file) {
@@ -270,6 +342,25 @@
       saveSettings({ visible: toggleVisible.checked });
     });
 
+    btnModePngtuber.addEventListener('click', () => {
+      if (settings.mode === 'pngtuber') return;
+      saveSettings({ mode: 'pngtuber' });
+      syncModeUI();
+      showToast('Switched to PNGTuber mode');
+    });
+
+    btnModeNcs.addEventListener('click', () => {
+      if (settings.mode === 'ncs') return;
+      saveSettings({ mode: 'ncs' });
+      syncModeUI();
+      showToast('Switched to NCS Sphere mode');
+    });
+
+    toggleStrictVocal.addEventListener('change', () => {
+      saveSettings({ strictVocal: toggleStrictVocal.checked });
+      syncModeUI();
+    });
+
     rangeTalk.addEventListener('input', () => {
       const talkVal = Number(rangeTalk.value);
       valTalk.textContent = talkVal;
@@ -308,6 +399,31 @@
       saveSettings({ scale: scaleVal });
     });
 
+    for (const sw of colorSwatches) {
+      sw.addEventListener('click', () => {
+        const color = sw.dataset.color;
+        saveSettings({ ncsColor: color });
+        syncColorSwatches();
+      });
+    }
+
+    inputNcsColor.addEventListener('input', () => {
+      saveSettings({ ncsColor: inputNcsColor.value });
+      syncColorSwatches();
+    });
+
+    rangeNcsReactivity.addEventListener('input', () => {
+      const val = Number(rangeNcsReactivity.value);
+      valNcsReactivity.textContent = `${val}%`;
+      saveSettings({ ncsReactivity: val });
+    });
+
+    rangeNcsSpeed.addEventListener('input', () => {
+      const val = Number(rangeNcsSpeed.value);
+      valNcsSpeed.textContent = `${val}%`;
+      saveSettings({ ncsSpeed: val });
+    });
+
     toggleBounce.addEventListener('change', () => {
       saveSettings({ bounce: toggleBounce.checked });
     });
@@ -338,16 +454,22 @@
       meterFill.style.width = '0%';
       liveStateBadge.textContent = 'INACTIVE';
       liveStateBadge.className = 'state-badge state-idle';
-      meterHint.textContent = 'Open a YouTube video tab to tune live vocal detection.';
+      meterHint.textContent = 'Open a YouTube video tab to tune live audio detection.';
       return;
     }
 
     const level = Math.max(0, Math.min(100, Number(status.level) || 0));
     meterFill.style.width = `${level}%`;
 
-    const state = status.state || 'idle';
-    liveStateBadge.textContent = state.toUpperCase();
-    liveStateBadge.className = `state-badge state-${state}`;
+    const isNcs = (status.mode || settings.mode) === 'ncs';
+    if (isNcs) {
+      liveStateBadge.textContent = status.playing ? 'NCS LIVE' : 'PAUSED';
+      liveStateBadge.className = status.playing ? 'state-badge state-ncs' : 'state-badge state-idle';
+    } else {
+      const state = status.state || 'idle';
+      liveStateBadge.textContent = state.toUpperCase();
+      liveStateBadge.className = `state-badge state-${state}`;
+    }
 
     if (!status.visible) {
       meterHint.textContent = 'Overlay is hidden. Toggle on to resume analysis.';
@@ -356,7 +478,9 @@
     } else if (!status.attached) {
       meterHint.textContent = 'Waiting for YouTube audio stream...';
     } else {
-      meterHint.textContent = `Live vocal level: ${level} / 100`;
+      meterHint.textContent = isNcs
+        ? `Live beat energy: ${level} / 100`
+        : `Live vocal level: ${level} / 100`;
     }
   }
 
@@ -395,7 +519,6 @@
     });
   }
 
-  // Keep popup in sync if user drags/resizes or toggles with Alt+Shift+P while popup is open
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'local') return;
     if (changes.settings && changes.settings.newValue) {

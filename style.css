@@ -61,6 +61,18 @@
   transform: scaleX(-1);
 }
 
+.yt-pngtuber-ncs-canvas {
+  width: 100%;
+  height: 100%;
+  display: none;
+  pointer-events: none;
+  user-select: none;
+}
+
+#yt-pngtuber-overlay.yt-pngtuber-mode-ncs {
+  border-radius: 50%;
+}
+
 /* Classic PNGTuber bounce + subtle squash & stretch */
 @keyframes yt-pngtuber-hop {
   0% {

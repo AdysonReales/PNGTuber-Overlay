@@ -7,7 +7,9 @@
   const MAX_SCALE = 260;
 
   const DEFAULT_SETTINGS = {
+    mode: 'pngtuber',        // 'pngtuber' | 'ncs'
     visible: true,
+    strictVocal: true,       // Drum/percussion rejection via spectral tonality & band ratios
     talkThreshold: 14,
     loudThreshold: 48,
     holdMs: 140,
@@ -16,7 +18,11 @@
     bounce: true,
     clickThrough: false,
     x: 0.78,
-    y: 0.56
+    y: 0.56,
+    // NCS 3D Particle Sphere settings
+    ncsColor: '#f2ff49',
+    ncsReactivity: 100,      // 30 - 200 (%)
+    ncsSpeed: 100            // 0 - 250 (%)
   };
 
   const DEFAULT_SPRITES = {
@@ -43,12 +49,16 @@
   let overlayEl = null;
   let bounceWrapEl = null;
   let imgEl = null;
+  let ncsCanvasEl = null;
+  let ncsCtx = null;
   let resizeObserver = null;
 
   // Audio analysis & state machine state
   let rafId = null;
   let currentState = 'idle'; // 'idle' | 'talking' | 'loud'
   let currentLevel = 0;
+  let smoothedVocalLevel = 0;
+  let prevVocalRms = 0;
   let lastTalkTime = 0;
   let lastLoudTime = 0;
   let currentImgSrc = '';
@@ -62,6 +72,52 @@
   let isInteracting = false;
   let attachDebounceTimer = null;
 
+  // NCS 3D Sphere precomputed geometry & state
+  const NCS_LAT_RINGS = 38;
+  const NCS_LON_DOTS = 56;
+  const ncsVertices = [];
+  const ncsSpectrum32 = new Float32Array(32);
+  let ncsTime = 0;
+  let ncsLastFrameMs = 0;
+  let ncsSmoothBass = 0;
+  let ncsSmoothMid = 0;
+  let ncsSmoothHigh = 0;
+  let ncsRgb = { r: 242, g: 255, b: 73 };
+
+  function buildNcsSphereGeometry() {
+    ncsVertices.length = 0;
+    for (let i = 1; i < NCS_LAT_RINGS; i++) {
+      const v = i / NCS_LAT_RINGS;
+      const theta = v * Math.PI; // 0..PI
+      const sinTheta = Math.sin(theta);
+      const cosTheta = Math.cos(theta);
+      // Scale dot count per ring by sin(theta) so poles don't bunch up excessively
+      const ringDots = Math.max(10, Math.round(NCS_LON_DOTS * (0.25 + 0.75 * sinTheta)));
+      for (let j = 0; j < ringDots; j++) {
+        const phi = (j / ringDots) * Math.PI * 2;
+        const ux = sinTheta * Math.cos(phi);
+        const uy = cosTheta;
+        const uz = sinTheta * Math.sin(phi);
+        const binIdx = Math.floor(((Math.sin(phi * 2) * 0.5 + 0.5) * 0.6 + v * 0.4) * 31);
+        ncsVertices.push({ ux, uy, uz, theta, phi, binIdx });
+      }
+    }
+  }
+  buildNcsSphereGeometry();
+
+  function hexToRgb(hex) {
+    if (typeof hex !== 'string') return { r: 242, g: 255, b: 73 };
+    const clean = hex.replace('#', '').trim();
+    if (clean.length !== 6) return { r: 242, g: 255, b: 73 };
+    const num = parseInt(clean, 16);
+    if (Number.isNaN(num)) return { r: 242, g: 255, b: 73 };
+    return {
+      r: (num >> 16) & 255,
+      g: (num >> 8) & 255,
+      b: num & 255
+    };
+  }
+
   function clamp(val, min, max) {
     return Math.min(max, Math.max(min, val));
   }
@@ -71,6 +127,7 @@
       chrome.storage.local.get(['settings', 'sprites'], (res) => {
         if (res && res.settings) {
           settings = { ...DEFAULT_SETTINGS, ...res.settings };
+          ncsRgb = hexToRgb(settings.ncsColor);
         }
         if (res && res.sprites) {
           sprites = { ...DEFAULT_SPRITES, ...res.sprites };
@@ -82,6 +139,9 @@
 
   function saveSettings(partial) {
     settings = { ...settings, ...partial };
+    if (partial.ncsColor) {
+      ncsRgb = hexToRgb(settings.ncsColor);
+    }
     chrome.storage.local.set({ settings });
   }
 
@@ -105,7 +165,7 @@
   }
 
   function updateSpriteImage() {
-    if (!imgEl) return;
+    if (!imgEl || settings.mode !== 'pngtuber') return;
     const nextSrc = getSpriteForState(currentState, isBlinking);
     if (nextSrc !== currentImgSrc) {
       currentImgSrc = nextSrc;
@@ -114,9 +174,8 @@
   }
 
   function triggerBounce(isLoud) {
-    if (!bounceWrapEl || !settings.bounce) return;
+    if (!bounceWrapEl || !settings.bounce || settings.mode !== 'pngtuber') return;
     bounceWrapEl.classList.remove('yt-pngtuber-bounce', 'yt-pngtuber-bounce-loud');
-    // Force reflow so repeated bounces restart smoothly
     void bounceWrapEl.offsetWidth;
     bounceWrapEl.classList.add(isLoud ? 'yt-pngtuber-bounce-loud' : 'yt-pngtuber-bounce');
   }
@@ -152,13 +211,13 @@
 
   function scheduleNextBlink() {
     clearBlinkTimers();
-    if (!settings.visible) return;
+    if (!settings.visible || settings.mode !== 'pngtuber') return;
     if (!sprites.idleBlink && !sprites.talkingBlink) return;
 
-    const delayMs = 3000 + Math.random() * 3000; // 3-6 seconds
+    const delayMs = 3000 + Math.random() * 3000;
     blinkScheduleTimer = setTimeout(() => {
       blinkScheduleTimer = null;
-      if (!settings.visible) return;
+      if (!settings.visible || settings.mode !== 'pngtuber') return;
 
       const canBlink =
         (currentState === 'idle' && Boolean(sprites.idleBlink)) ||
@@ -179,11 +238,138 @@
     }, delayMs);
   }
 
+  function resizeNcsCanvas(cssSize) {
+    if (!ncsCanvasEl) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetPx = Math.max(64, Math.round(cssSize * dpr));
+    if (ncsCanvasEl.width !== targetPx || ncsCanvasEl.height !== targetPx) {
+      ncsCanvasEl.width = targetPx;
+      ncsCanvasEl.height = targetPx;
+    }
+  }
+
+  function renderNcsSphere(dtSec, bass, mid, high, spectrum) {
+    if (!ncsCtx || !ncsCanvasEl) return;
+
+    const w = ncsCanvasEl.width;
+    const h = ncsCanvasEl.height;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const baseRadius = w * 0.365;
+
+    const reactivity = clamp((Number(settings.ncsReactivity) || 100) / 100, 0.25, 2.2);
+    const speed = clamp((Number(settings.ncsSpeed) || 100) / 100, 0, 2.5);
+
+    // Smooth energy envelopes for liquid wave motion
+    ncsSmoothBass += (bass - ncsSmoothBass) * 0.28;
+    ncsSmoothMid += (mid - ncsSmoothMid) * 0.22;
+    ncsSmoothHigh += (high - ncsSmoothHigh) * 0.25;
+
+    ncsTime += dtSec * (0.75 + speed * 0.85 + ncsSmoothBass * 0.45 * reactivity);
+
+    const rotY = ncsTime * 0.55;
+    const rotX = 0.28 + Math.sin(ncsTime * 0.38) * 0.22;
+    const cosY = Math.cos(rotY);
+    const sinY = Math.sin(rotY);
+    const cosX = Math.cos(rotX);
+    const sinX = Math.sin(rotX);
+
+    const { r, g, b } = ncsRgb;
+
+    ncsCtx.clearRect(0, 0, w, h);
+
+    // Soft glowing outer rim aura behind the sphere
+    const pulseScale = 1 + ncsSmoothBass * 0.14 * reactivity;
+    const auraRadius = baseRadius * pulseScale * 1.24;
+    const auraGrad = ncsCtx.createRadialGradient(
+      cx, cy, baseRadius * pulseScale * 0.62,
+      cx, cy, auraRadius
+    );
+    const auraAlpha = clamp(0.16 + ncsSmoothBass * 0.26 * reactivity, 0.12, 0.48);
+    auraGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0)`);
+    auraGrad.addColorStop(0.68, `rgba(${r}, ${g}, ${b}, ${(auraAlpha * 0.85).toFixed(3)})`);
+    auraGrad.addColorStop(0.84, `rgba(${r}, ${g}, ${b}, ${(auraAlpha * 0.45).toFixed(3)})`);
+    auraGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+
+    ncsCtx.globalCompositeOperation = 'source-over';
+    ncsCtx.fillStyle = auraGrad;
+    ncsCtx.beginPath();
+    ncsCtx.arc(cx, cy, auraRadius, 0, Math.PI * 2);
+    ncsCtx.fill();
+
+    // Additive blending creates the intense glowing rim where edge dots overlap
+    ncsCtx.globalCompositeOperation = 'lighter';
+
+    const dotBase = Math.max(0.85, w / 250);
+    const focal = 2.6;
+
+    for (let i = 0; i < ncsVertices.length; i++) {
+      const v = ncsVertices[i];
+      const specVal = spectrum ? spectrum[v.binIdx] : 0;
+
+      // Multi-lobe organic surface wave deformation (NCS-style ripples)
+      const w1 = Math.sin(v.phi * 3 + ncsTime * 2.1 + v.theta * 2.2) * (0.04 + ncsSmoothMid * 0.13);
+      const w2 = Math.cos(v.theta * 4 - ncsTime * 1.6 + v.phi * 2) * (0.03 + ncsSmoothBass * 0.14);
+      const w3 = Math.sin((v.ux * 4.5 + v.uy * 4.0 - v.uz * 3.5) + ncsTime * 2.6) * (0.02 + ncsSmoothHigh * 0.09);
+      const waveDisp = (w1 + w2 + w3 + specVal * 0.11) * reactivity;
+
+      const rad = pulseScale + waveDisp;
+      const sx = v.ux * rad;
+      const sy = v.uy * rad;
+      const sz = v.uz * rad;
+
+      // Rotate around Y then X
+      const rx = sx * cosY - sz * sinY;
+      const rz1 = sx * sinY + sz * cosY;
+      const ry = sy * cosX - rz1 * sinX;
+      const rz = sy * sinX + rz1 * cosX;
+
+      const persp = focal / (focal - rz * 0.42);
+      const px = cx + rx * baseRadius * persp;
+      const py = cy + ry * baseRadius * persp;
+
+      // Fresnel-like rim factor: 1 near silhouette edge, 0 at center
+      const zNorm = clamp(rz / Math.max(0.01, rad), -1, 1);
+      const rim = 1 - Math.abs(zNorm);
+      const isFront = zNorm >= 0;
+
+      let alpha;
+      let dotRadius;
+      if (rim > 0.68) {
+        const rimBoost = (rim - 0.68) / 0.32;
+        alpha = clamp(0.32 + rimBoost * 0.62 + ncsSmoothBass * 0.18 * reactivity, 0.2, 0.96);
+        dotRadius = dotBase * (1.05 + rimBoost * 0.85) * persp;
+      } else if (isFront) {
+        alpha = clamp(0.18 + rim * 0.35 + specVal * 0.22 * reactivity, 0.12, 0.65);
+        dotRadius = dotBase * (0.72 + rim * 0.4) * persp;
+      } else {
+        alpha = clamp(0.06 + rim * 0.18, 0.04, 0.26);
+        dotRadius = dotBase * 0.62 * persp;
+      }
+
+      ncsCtx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+      ncsCtx.beginPath();
+      ncsCtx.arc(px, py, dotRadius, 0, Math.PI * 2);
+      ncsCtx.fill();
+    }
+
+    ncsCtx.globalCompositeOperation = 'source-over';
+  }
+
   function applyOverlayStyles() {
     if (!overlayEl || !currentPlayer) return;
 
+    const isNcs = settings.mode === 'ncs';
     overlayEl.classList.toggle('yt-pngtuber-hidden', !settings.visible);
     overlayEl.classList.toggle('yt-pngtuber-clickthrough', Boolean(settings.clickThrough));
+    overlayEl.classList.toggle('yt-pngtuber-mode-ncs', isNcs);
+
+    if (bounceWrapEl) {
+      bounceWrapEl.style.display = isNcs ? 'none' : 'flex';
+    }
+    if (ncsCanvasEl) {
+      ncsCanvasEl.style.display = isNcs ? 'block' : 'none';
+    }
 
     if (imgEl) {
       imgEl.classList.toggle('yt-pngtuber-flipped', Boolean(settings.flipped));
@@ -211,11 +397,18 @@
     overlayEl.style.left = `${left}px`;
     overlayEl.style.top = `${top}px`;
 
-    updateSpriteImage();
+    if (isNcs) {
+      resizeNcsCanvas(size);
+      // Draw an idle frame immediately if video is paused so the sphere is visible when switching modes
+      if (!currentVideo || currentVideo.paused || currentVideo.ended) {
+        renderNcsSphere(0.016, 0, 0, 0, null);
+      }
+    } else {
+      updateSpriteImage();
+    }
   }
 
   function setupDragAndResize(overlay, resizeHandle) {
-    // Prevent clicks on the character from pausing/toggling fullscreen on YouTube
     const stopPlayerEvent = (e) => {
       if (settings.clickThrough) return;
       e.stopPropagation();
@@ -224,7 +417,6 @@
     overlay.addEventListener('dblclick', stopPlayerEvent);
     overlay.addEventListener('mousedown', stopPlayerEvent);
 
-    // Drag to reposition
     overlay.addEventListener('pointerdown', (e) => {
       if (settings.clickThrough) return;
       if (e.target === resizeHandle || e.button !== 0) return;
@@ -282,7 +474,6 @@
       overlay.addEventListener('pointercancel', onUp);
     });
 
-    // Corner handle drag to resize
     resizeHandle.addEventListener('pointerdown', (e) => {
       if (settings.clickThrough || e.button !== 0) return;
 
@@ -337,7 +528,6 @@
       return;
     }
 
-    // Clean up any stale overlay elsewhere
     const stale = document.getElementById(OVERLAY_ID);
     if (stale && stale.parentElement !== player) {
       stale.remove();
@@ -356,12 +546,17 @@
     imgEl.alt = 'PNGTuber Character';
     imgEl.draggable = false;
 
+    ncsCanvasEl = document.createElement('canvas');
+    ncsCanvasEl.className = 'yt-pngtuber-ncs-canvas';
+    ncsCtx = ncsCanvasEl.getContext('2d');
+
     const resizeHandle = document.createElement('div');
     resizeHandle.className = 'yt-pngtuber-resize-handle';
     resizeHandle.title = 'Drag to resize';
 
     bounceWrapEl.appendChild(imgEl);
     overlayEl.appendChild(bounceWrapEl);
+    overlayEl.appendChild(ncsCanvasEl);
     overlayEl.appendChild(resizeHandle);
 
     player.appendChild(overlayEl);
@@ -404,31 +599,45 @@
       // Always route original audio directly to destination so user hears normal playback
       source.connect(ctx.destination);
 
-      // Vocal-range bandpass branch (300 Hz - 3000 Hz) for analysis only
+      // 1. Full-spectrum analyser for NCS 3D sphere + spectral drum/cymbal discrimination
+      const fullAnalyser = ctx.createAnalyser();
+      fullAnalyser.fftSize = 2048;
+      fullAnalyser.smoothingTimeConstant = 0.62;
+      source.connect(fullAnalyser);
+
+      // 2. Vocal-range bandpass branch (280 Hz - 2800 Hz) for clean vocal RMS
       const highpass = ctx.createBiquadFilter();
       highpass.type = 'highpass';
-      highpass.frequency.value = 300;
-      highpass.Q.value = 0.707;
+      highpass.frequency.value = 280;
+      highpass.Q.value = 0.85;
 
       const lowpass = ctx.createBiquadFilter();
       lowpass.type = 'lowpass';
-      lowpass.frequency.value = 3000;
-      lowpass.Q.value = 0.707;
+      lowpass.frequency.value = 2800;
+      lowpass.Q.value = 0.85;
 
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 1024;
-      analyser.smoothingTimeConstant = 0.4;
+      const vocalAnalyser = ctx.createAnalyser();
+      vocalAnalyser.fftSize = 1024;
+      vocalAnalyser.smoothingTimeConstant = 0.35;
 
       source.connect(highpass);
       highpass.connect(lowpass);
-      lowpass.connect(analyser);
+      lowpass.connect(vocalAnalyser);
 
-      const dataArray = new Float32Array(analyser.fftSize);
-      const hook = { ctx, source, highpass, lowpass, analyser, dataArray };
+      const vocalTimeData = new Float32Array(vocalAnalyser.fftSize);
+      const fullFreqData = new Uint8Array(fullAnalyser.frequencyBinCount);
+
+      const hook = {
+        ctx,
+        source,
+        fullAnalyser,
+        vocalAnalyser,
+        vocalTimeData,
+        fullFreqData
+      };
       videoAudioMap.set(video, hook);
       return hook;
     } catch (err) {
-      // CORS, ad/DRM, or already connected media element
       failedVideos.add(video);
       console.warn('[YouTube PNGTuber Overlay] Could not hook video audio:', err);
       return null;
@@ -448,24 +657,142 @@
       rafId = null;
     }
     currentLevel = 0;
+    smoothedVocalLevel = 0;
+    prevVocalRms = 0;
     setState('idle');
-  }
-
-  function computeVocalLevel(hook) {
-    const { analyser, dataArray } = hook;
-    analyser.getFloatTimeDomainData(dataArray);
-
-    let sumSq = 0;
-    for (let i = 0; i < dataArray.length; i++) {
-      const sample = dataArray[i];
-      sumSq += sample * sample;
+    if (settings.mode === 'ncs' && settings.visible) {
+      renderNcsSphere(0.016, 0, 0, 0, null);
     }
-    const rms = Math.sqrt(sumSq / dataArray.length);
-    // Scale RMS to an intuitive 0-100 vocal energy range
-    return clamp(Math.round(rms * 320), 0, 100);
   }
 
-  function analysisTick() {
+  function freqToBin(freq, sampleRate, fftSize) {
+    return clamp(Math.round((freq * fftSize) / sampleRate), 0, fftSize / 2 - 1);
+  }
+
+  function bandAverage(freqData, startBin, endBin) {
+    if (endBin <= startBin) return 0;
+    let sum = 0;
+    for (let i = startBin; i <= endBin; i++) {
+      sum += freqData[i];
+    }
+    return sum / (endBin - startBin + 1);
+  }
+
+  /**
+   * Computes drum-resistant vocal energy (0-100) using:
+   * 1. Bandpass vocal RMS (280-2800 Hz)
+   * 2. Kick/sub-bass dominance rejection (35-170 Hz)
+   * 3. Snare/cymbal high-frequency noise rejection (4800-11000 Hz)
+   * 4. Spectral harmonicity / crest factor (voices have tonal peaks; snares/claps are flat broadband noise)
+   * 5. Percussive transient spike rejection + asymmetric EMA attack smoothing
+   */
+  function analyzeAudio(hook) {
+    const { ctx, fullAnalyser, vocalAnalyser, vocalTimeData, fullFreqData } = hook;
+    const sampleRate = ctx.sampleRate || 48000;
+    const fftSize = fullAnalyser.fftSize;
+
+    fullAnalyser.getByteFrequencyData(fullFreqData);
+    vocalAnalyser.getFloatTimeDomainData(vocalTimeData);
+
+    // Bandpass vocal RMS
+    let sumSq = 0;
+    for (let i = 0; i < vocalTimeData.length; i++) {
+      const s = vocalTimeData[i];
+      sumSq += s * s;
+    }
+    const vocalRms = Math.sqrt(sumSq / vocalTimeData.length);
+
+    // Frequency bands from full spectrum
+    const subStart = freqToBin(35, sampleRate, fftSize);
+    const subEnd = freqToBin(170, sampleRate, fftSize);
+    const vocStart = freqToBin(260, sampleRate, fftSize);
+    const vocEnd = freqToBin(2400, sampleRate, fftSize);
+    const midEnd = freqToBin(4800, sampleRate, fftSize);
+    const highEnd = freqToBin(11000, sampleRate, fftSize);
+
+    const subBass = bandAverage(fullFreqData, subStart, subEnd);
+    const highNoise = bandAverage(fullFreqData, midEnd, highEnd);
+
+    // Vocal band mean + top-6 peak average for harmonicity / crest factor
+    let vocSum = 0;
+    let vocCount = 0;
+    let top1 = 0, top2 = 0, top3 = 0, top4 = 0, top5 = 0, top6 = 0;
+    for (let i = vocStart; i <= vocEnd; i++) {
+      const val = fullFreqData[i];
+      vocSum += val;
+      vocCount++;
+      if (val > top1) { top6 = top5; top5 = top4; top4 = top3; top3 = top2; top2 = top1; top1 = val; }
+      else if (val > top2) { top6 = top5; top5 = top4; top4 = top3; top3 = top2; top2 = val; }
+      else if (val > top3) { top6 = top5; top5 = top4; top4 = top3; top3 = val; }
+      else if (val > top4) { top6 = top5; top5 = top4; top4 = val; }
+      else if (val > top5) { top6 = top5; top5 = val; }
+      else if (val > top6) { top6 = val; }
+    }
+    const vocalMean = vocCount > 0 ? vocSum / vocCount : 0;
+    const vocalPeak = (top1 + top2 + top3 + top4 + top5 + top6) / 6;
+
+    // 32-band normalized spectrum for NCS sphere
+    const maxNcsBin = freqToBin(9000, sampleRate, fftSize);
+    for (let b = 0; b < 32; b++) {
+      const bStart = Math.floor((b / 32) * maxNcsBin);
+      const bEnd = Math.max(bStart, Math.floor(((b + 1) / 32) * maxNcsBin));
+      const rawNorm = bandAverage(fullFreqData, bStart, bEnd) / 255;
+      ncsSpectrum32[b] += (rawNorm - ncsSpectrum32[b]) * 0.35;
+    }
+
+    const bassNorm = clamp(subBass / 210, 0, 1);
+    const midNorm = clamp(vocalMean / 180, 0, 1);
+    const highNorm = clamp(highNoise / 160, 0, 1);
+
+    let vocalLevel;
+    if (settings.strictVocal) {
+      // 1. Kick/sub-bass rejection: if sub-bass dominates vocal band, heavily attenuate
+      let bassWeight = 1;
+      if (subBass > 35 && vocalMean < subBass * 0.78) {
+        const ratio = vocalMean / (subBass + 1);
+        bassWeight = clamp((ratio - 0.28) / 0.50, 0.06, 1);
+      }
+
+      // 2. Snare wire / hi-hat / cymbal rejection
+      let highWeight = 1;
+      if (highNoise > 22 && highNoise > vocalMean * 0.62) {
+        const hiRatio = highNoise / (vocalMean + 1);
+        highWeight = clamp(1 - (hiRatio - 0.62) * 1.45, 0.08, 1);
+      }
+
+      // 3. Harmonicity (crest factor): human speech has strong formant/harmonic peaks; drums/noise are flat
+      const crest = vocalPeak / (vocalMean + 1);
+      const tonalityWeight = clamp((crest - 1.35) / 0.65, 0.10, 1);
+
+      // 4. Sharp percussive transient attack rejection
+      let transientWeight = 1;
+      if (vocalRms > prevVocalRms * 3.0 && vocalRms > 0.025 && crest < 1.85) {
+        transientWeight = 0.28;
+      }
+
+      const rawVocal = clamp(vocalRms * 360, 0, 100);
+      const weighted = rawVocal * bassWeight * highWeight * tonalityWeight * transientWeight;
+
+      // Asymmetric EMA: ~50ms attack rejects single-frame drum spikes while staying snappy for speech
+      const alpha = weighted > smoothedVocalLevel ? 0.24 : 0.34;
+      smoothedVocalLevel += (weighted - smoothedVocalLevel) * alpha;
+      vocalLevel = clamp(Math.round(smoothedVocalLevel), 0, 100);
+    } else {
+      vocalLevel = clamp(Math.round(vocalRms * 320), 0, 100);
+      smoothedVocalLevel = vocalLevel;
+    }
+
+    prevVocalRms = vocalRms;
+
+    return {
+      vocalLevel,
+      bassNorm,
+      midNorm,
+      highNorm
+    };
+  }
+
+  function analysisTick(nowMs) {
     rafId = null;
 
     if (!settings.visible || !currentVideo || currentVideo.paused || currentVideo.ended) {
@@ -485,27 +812,36 @@
       hook.ctx.resume().catch(() => {});
     }
 
-    const level = computeVocalLevel(hook);
-    currentLevel = level;
+    const dtSec = ncsLastFrameMs ? clamp((nowMs - ncsLastFrameMs) / 1000, 0.004, 0.05) : 0.016;
+    ncsLastFrameMs = nowMs;
 
-    const now = performance.now();
-    const talkThresh = clamp(Number(settings.talkThreshold) || 14, 1, 100);
-    const loudThresh = clamp(Number(settings.loudThreshold) || 48, talkThresh, 100);
-    const holdMs = clamp(Number(settings.holdMs) || 140, 40, 500);
+    const { vocalLevel, bassNorm, midNorm, highNorm } = analyzeAudio(hook);
 
-    if (level >= loudThresh) {
-      lastLoudTime = now;
-      lastTalkTime = now;
-    } else if (level >= talkThresh) {
-      lastTalkTime = now;
-    }
-
-    if (now - lastLoudTime <= holdMs && (sprites.loud || level >= loudThresh)) {
-      setState('loud');
-    } else if (now - lastTalkTime <= holdMs) {
-      setState('talking');
+    if (settings.mode === 'ncs') {
+      // In NCS mode, report overall beat/audio energy to the popup meter
+      currentLevel = clamp(Math.round((bassNorm * 0.5 + midNorm * 0.35 + highNorm * 0.15) * 100), 0, 100);
+      renderNcsSphere(dtSec, bassNorm, midNorm, highNorm, ncsSpectrum32);
     } else {
-      setState('idle');
+      currentLevel = vocalLevel;
+
+      const talkThresh = clamp(Number(settings.talkThreshold) || 14, 1, 100);
+      const loudThresh = clamp(Number(settings.loudThreshold) || 48, talkThresh, 100);
+      const holdMs = clamp(Number(settings.holdMs) || 140, 40, 500);
+
+      if (vocalLevel >= loudThresh) {
+        lastLoudTime = nowMs;
+        lastTalkTime = nowMs;
+      } else if (vocalLevel >= talkThresh) {
+        lastTalkTime = nowMs;
+      }
+
+      if (nowMs - lastLoudTime <= holdMs && (sprites.loud || vocalLevel >= loudThresh)) {
+        setState('loud');
+      } else if (nowMs - lastTalkTime <= holdMs) {
+        setState('talking');
+      } else {
+        setState('idle');
+      }
     }
 
     rafId = requestAnimationFrame(analysisTick);
@@ -530,6 +866,7 @@
     resumeAudioContextIfNeeded(currentVideo);
 
     if (rafId === null) {
+      ncsLastFrameMs = performance.now();
       rafId = requestAnimationFrame(analysisTick);
     }
   }
@@ -583,7 +920,6 @@
     }, 150);
   }
 
-  // Resume AudioContext on first user interaction in the tab if browser suspended it
   function onUserGesture() {
     if (currentVideo) {
       resumeAudioContextIfNeeded(currentVideo);
@@ -618,25 +954,24 @@
     }
   });
 
-  // React to fullscreen changes
   document.addEventListener('fullscreenchange', () => {
     setTimeout(() => applyOverlayStyles(), 60);
   });
 
-  // React to YouTube SPA navigation events
   window.addEventListener('yt-navigate-finish', scheduleAttach);
   window.addEventListener('yt-page-data-updated', scheduleAttach);
 
-  // React to storage updates from the extension popup
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'local') return;
 
     if (changes.settings && changes.settings.newValue) {
       const prevVisible = settings.visible;
+      const prevMode = settings.mode;
       settings = { ...DEFAULT_SETTINGS, ...changes.settings.newValue };
+      ncsRgb = hexToRgb(settings.ncsColor);
       applyOverlayStyles();
 
-      if (settings.visible && !prevVisible) {
+      if (settings.visible && (!prevVisible || prevMode !== settings.mode)) {
         scheduleNextBlink();
         startAnalysisLoopIfPlaying();
       } else if (!settings.visible && prevVisible) {
@@ -653,12 +988,12 @@
     }
   });
 
-  // Respond to popup queries (live audio level, state, reset position)
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || !msg.type) return;
 
     if (msg.type === 'GET_LIVE_STATUS') {
       sendResponse({
+        mode: settings.mode,
         level: currentLevel,
         state: currentState,
         attached: Boolean(currentVideo && videoAudioMap.has(currentVideo)),
@@ -680,7 +1015,6 @@
     }
   });
 
-  // MutationObserver to catch player mount/re-mount on SPA transitions
   const observer = new MutationObserver(() => {
     const player = document.getElementById('movie_player');
     if (player && (!overlayEl || overlayEl.parentElement !== player)) {
